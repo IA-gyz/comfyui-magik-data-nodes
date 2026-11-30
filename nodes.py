@@ -12,6 +12,7 @@ class AnyType(str):
 
 
 ANY = AnyType('*')
+LIST_TYPES = (list, tuple)  # captured at module level: the list widget shadows the builtin
 RELATIONS = {'==': operator.eq, '!=': operator.ne, '<': operator.lt,
              '<=': operator.le, '>': operator.gt, '>=': operator.ge}
 TEXT_RELATIONS = ('contains', 'starts with', 'ends with')
@@ -332,5 +333,30 @@ class MagikControlFlow(Base):
         return value, block(), connected
 
 
-NODE_CLASS_MAPPINGS = {c.__name__: c for c in (MagikBoolean, MagikCompare, MagikControlFlow, MagikMaths, MagikMathConstFunctions)}
-NODE_DISPLAY_NAME_MAPPINGS = dict(zip(NODE_CLASS_MAPPINGS, ('Magik Boolean', 'Magik Compare', 'Magik Control Flow', 'Magik Maths', 'Magik Math Const&Functions')))
+class MagikListExtract(Base):
+    DESCRIPTION = 'Return a single element from a list of any datatype. Index is zero-based from the start, or from the end when From_End is enabled (0 = last element). The element output is a wildcard that adapts to the list elements datatype. Out-of-range indices raise an actionable error.'
+    RETURN_TYPES = (ANY,)
+    RETURN_NAMES = ('element',)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {'required': {'list': (ANY, {'forceInput': True}),
+                             'index': ('INT', {'default': 0, 'min': 0}),
+                             'from_end': ('BOOLEAN', {'default': False})}}
+
+    def execute(self, list, index=0, from_end=False):
+        if not isinstance(list, LIST_TYPES):
+            raise TypeError('Expected a list input; connect a list or connect a node producing a list.')
+        length = len(list)
+        if length == 0:
+            raise ValueError('List is empty; nothing to extract.')
+        from_end = truth(from_end)
+        pos = length - index - 1 if from_end else index
+        if not 0 <= pos < length:
+            side = 'the end' if from_end else 'the start'
+            raise ValueError(f'Index {index} counted from {side} is out of range for a list of {length} element(s).')
+        return (list[pos],)
+
+
+NODE_CLASS_MAPPINGS = {c.__name__: c for c in (MagikBoolean, MagikCompare, MagikControlFlow, MagikMaths, MagikMathConstFunctions, MagikListExtract)}
+NODE_DISPLAY_NAME_MAPPINGS = dict(zip(NODE_CLASS_MAPPINGS, ('Magik Boolean', 'Magik Compare', 'Magik Control Flow', 'Magik Maths', 'Magik Math Const&Functions', 'Magik List Extract')))

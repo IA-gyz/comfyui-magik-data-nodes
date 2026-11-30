@@ -1,11 +1,10 @@
-# Magik Data Nodes — 1.2.0
+# Magik Data Nodes — 1.3.0
 
-Ten consolidated ComfyUI custom nodes, implemented independently with Python's
+Eleven consolidated ComfyUI custom nodes, implemented independently with Python's
 standard library. No pip packages, original pack, network access or expression eval required.
 
 As of 1.1.0 this pack absorbs the deprecated comfyui-magik-basic-nodes
 and as of 1.2.0 the deprecated comfyui-magik-integer-loop. As before: the four
-As before: the four
 unique basic nodes are included unchanged, and the unique features of basic's
 overlapping nodes have been folded into their consolidated counterparts. Remove
 the old basic and integer-loop packs before installing: basic registered
@@ -17,8 +16,8 @@ colliding node IDs (`MagikBoolean`, `MagikCompare`), and both packs would regist
 Extract `magik_data_nodes` into `~/Apps/comfyui/custom_nodes/`, restart ComfyUI,
 then refresh the browser. Find the nodes under **Magik / Data**
 (Convert, Math and Inspect subcategories for the ported utilities).
-Keep this folder as a standalone custom node pack. Existing Magik nodes with the
-same registration IDs must be removed or renamed before installation to avoid
+Keep this folder as a standalone custom node pack. Existing Magik nodes with
+the same registration IDs must be removed or renamed before installation to avoid
 registration collisions.
 
 ## Nodes
@@ -122,6 +121,20 @@ tangent rejects angles where abs(cos(angle)) < 1e-10.
 
 Outputs: result, FLOAT and INT (truncates toward zero).
 
+### Magik List Extract
+
+Returns a single element from a list of any datatype. Inputs: a list, a
+zero-based index (minimum 0, default 0) and a From_End flag (default off).
+
+- From_End off: element = List[Index].
+- From_End on: element = List[L - Index - 1], i.e. the index counts from the
+  end of the list (0 = last element, 1 = second to last, ...).
+
+The list socket accepts any list (lists, tuples and mixed-datatype lists all
+work); the element output is a wildcard that matches the extracted element's
+datatype, so it connects to inputs of the same type. Out-of-range indices and
+empty lists raise actionable errors; a non-list input raises a TypeError.
+
 ### Magik Type Convert
 
 Convert any scalar to String, Integer, Float or Boolean (Magik/Data/Convert).
@@ -176,8 +189,9 @@ node tests/test_frontend.mjs
 Tests cover truth tables, generic/strict typing, comparison boundaries,
 tolerance and text relations, arithmetic and all 20 functions, the ported
 clamp/map-range operations, lazy branch requests, blockers, connection
-detection, list-level execution, dependency ordering, the four ported nodes,
-registration (9 nodes), and frontend socket creation/restoration. ComfyUI's
+detection, list-level execution, dependency ordering, list extraction
+(both index directions, mixed datatypes and error cases), the four ported nodes,
+registration (11 nodes), and frontend socket creation/restoration. ComfyUI's
 blocker is stubbed for standalone tests; a live ComfyUI/browser integration test
 is still required on your installation.
 

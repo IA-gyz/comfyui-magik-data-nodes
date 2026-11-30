@@ -162,8 +162,34 @@ class Tests(unittest.TestCase):
         self.assertEqual(n.INPUT_TYPES()['required']['Control after Generate'][0], ['Fixed', 'Increment', 'Decrement', 'Randomize'])
         self.assertEqual(l.NODE_DISPLAY_NAME_MAPPINGS['IntegerLoop'], 'Magik Integer Loop')
 
+    def test_list_extract(self):
+        n = m.MagikListExtract()
+        data = ['alpha', 'beta', 'gamma', 'delta']
+        self.assertEqual(n.execute(list=data), ('alpha',))
+        self.assertEqual(n.execute(list=data, index=2), ('gamma',))
+        self.assertEqual(n.execute(list=data, from_end=True), ('delta',))
+        self.assertEqual(n.execute(list=data, index=1, from_end=True), ('gamma',))
+        self.assertEqual(n.execute(list=data, index=3, from_end=True), ('alpha',))
+        # Any datatype: mixed elements keep their type on the element output.
+        mixed = [7, 2.5, None, {'k': 'v'}, [1, 2]]
+        self.assertEqual(n.execute(list=mixed, index=1), (2.5,))
+        self.assertEqual(n.execute(list=mixed, index=2), (None,))
+        self.assertEqual(n.execute(list=mixed, index=4), ([1, 2],))
+        self.assertEqual(n.execute(list=(1, 2, 3), index=2), (3,))  # tuples accepted
+        # Errors: out of range (either direction), empty list, non-list input.
+        with self.assertRaises(ValueError): n.execute(list=data, index=4)
+        with self.assertRaises(ValueError): n.execute(list=data, index=4, from_end=True)
+        with self.assertRaises(ValueError): n.execute(list=[])
+        with self.assertRaises(TypeError): n.execute(list='not a list')
+        # Schema: index min 0, from_end default False, list socket forced to input.
+        req = n.INPUT_TYPES()['required']
+        self.assertEqual(req['index'][1], {'default': 0, 'min': 0})
+        self.assertEqual(req['from_end'][1], {'default': False})
+        self.assertTrue(req['list'][1]['forceInput'])
+
     def test_registration_and_dynamic_schema(self):
-        self.assertEqual(set(m.NODE_CLASS_MAPPINGS), {'MagikBoolean', 'MagikCompare', 'MagikControlFlow', 'MagikMaths', 'MagikMathConstFunctions'})
+        self.assertEqual(set(m.NODE_CLASS_MAPPINGS), {'MagikBoolean', 'MagikCompare', 'MagikControlFlow', 'MagikMaths', 'MagikMathConstFunctions', 'MagikListExtract'})
+        self.assertEqual(m.NODE_DISPLAY_NAME_MAPPINGS['MagikListExtract'], 'Magik List Extract')
         self.assertEqual(set(e.NODE_CLASS_MAPPINGS), {'MagikTypeConvert', 'MagikFloat', 'MagikLength', 'MagikImageInfo'})
         self.assertEqual(set(l.NODE_CLASS_MAPPINGS), {'IntegerLoop'})
         for cls in list(m.NODE_CLASS_MAPPINGS.values()) + list(e.NODE_CLASS_MAPPINGS.values()) + list(l.NODE_CLASS_MAPPINGS.values()):
