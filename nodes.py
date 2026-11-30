@@ -13,6 +13,7 @@ class AnyType(str):
 
 ANY = AnyType('*')
 LIST_TYPES = (list, tuple)  # captured at module level: the list widget shadows the builtin
+BUILTIN_LIST = list
 RELATIONS = {'==': operator.eq, '!=': operator.ne, '<': operator.lt,
              '<=': operator.le, '>': operator.gt, '>=': operator.ge}
 TEXT_RELATIONS = ('contains', 'starts with', 'ends with')
@@ -334,9 +335,10 @@ class MagikControlFlow(Base):
 
 
 class MagikListExtract(Base):
-    DESCRIPTION = 'Return a single element from a list of any datatype. Index is zero-based from the start, or from the end when From_End is enabled (0 = last element). The element output is a wildcard that adapts to the list elements datatype. Out-of-range indices raise an actionable error.'
+    DESCRIPTION = 'Return a single element from a list of any datatype. Index is zero-based from the start, or from the end when From_End is enabled (0 = last element). Handles both ComfyUI list-mapped outputs and nodes returning a Python list as one value. The element output is a wildcard that adapts to the list elements datatype. Out-of-range indices raise an actionable error.'
     RETURN_TYPES = (ANY,)
     RETURN_NAMES = ('element',)
+    INPUT_IS_LIST = True
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -344,13 +346,20 @@ class MagikListExtract(Base):
                              'index': ('INT', {'default': 0, 'min': 0}),
                              'from_end': ('BOOLEAN', {'default': False})}}
 
-    def execute(self, list, index=0, from_end=False):
+    def execute(self, list, index, from_end, **kwargs):
+        # With INPUT_IS_LIST every input arrives as an execution list.
+        index = index[0] if isinstance(index, BUILTIN_LIST) and index else index
+        from_end = truth(from_end[0]) if isinstance(from_end, BUILTIN_LIST) and from_end else truth(from_end)
+        # A single wrapped Python list payload (a node returning ['a','b','c']
+        # as one wildcard value) is unwrapped; multi-item execution lists and
+        # single-item lists stay as delivered.
+        if len(list) == 1 and isinstance(list[0], LIST_TYPES):
+            list = list[0]
         if not isinstance(list, LIST_TYPES):
-            raise TypeError('Expected a list input; connect a list or connect a node producing a list.')
+            raise TypeError(f'Expected a list input; got a single {type(list).__name__}. Connect a list-producing node.')
         length = len(list)
         if length == 0:
             raise ValueError('List is empty; nothing to extract.')
-        from_end = truth(from_end)
         pos = length - index - 1 if from_end else index
         if not 0 <= pos < length:
             side = 'the end' if from_end else 'the start'

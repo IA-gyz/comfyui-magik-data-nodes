@@ -164,28 +164,38 @@ class Tests(unittest.TestCase):
 
     def test_list_extract(self):
         n = m.MagikListExtract()
+        # INPUT_IS_LIST: every input arrives as a ComfyUI execution list.
         data = ['alpha', 'beta', 'gamma', 'delta']
-        self.assertEqual(n.execute(list=data), ('alpha',))
-        self.assertEqual(n.execute(list=data, index=2), ('gamma',))
-        self.assertEqual(n.execute(list=data, from_end=True), ('delta',))
-        self.assertEqual(n.execute(list=data, index=1, from_end=True), ('gamma',))
-        self.assertEqual(n.execute(list=data, index=3, from_end=True), ('alpha',))
+        self.assertEqual(n.execute(list=data, index=[0], from_end=[False]), ('alpha',))
+        self.assertEqual(n.execute(list=data, index=[2], from_end=[False]), ('gamma',))
+        self.assertEqual(n.execute(list=data, index=[0], from_end=[True]), ('delta',))
+        self.assertEqual(n.execute(list=data, index=[1], from_end=[True]), ('gamma',))
+        self.assertEqual(n.execute(list=data, index=[3], from_end=[True]), ('alpha',))
+        # A single wrapped Python list payload is unwrapped before indexing.
+        self.assertEqual(n.execute(list=[data], index=[0], from_end=[False]), ('alpha',))
+        self.assertEqual(n.execute(list=[(1, 2, 3)], index=[2], from_end=[False]), (3,))
+        # A single-item execution list stays a one-element list.
+        self.assertEqual(n.execute(list=['solo'], index=[0], from_end=[False]), ('solo',))
         # Any datatype: mixed elements keep their type on the element output.
         mixed = [7, 2.5, None, {'k': 'v'}, [1, 2]]
-        self.assertEqual(n.execute(list=mixed, index=1), (2.5,))
-        self.assertEqual(n.execute(list=mixed, index=2), (None,))
-        self.assertEqual(n.execute(list=mixed, index=4), ([1, 2],))
-        self.assertEqual(n.execute(list=(1, 2, 3), index=2), (3,))  # tuples accepted
+        self.assertEqual(n.execute(list=mixed, index=[1], from_end=[False]), (2.5,))
+        self.assertEqual(n.execute(list=mixed, index=[2], from_end=[False]), (None,))
+        self.assertEqual(n.execute(list=mixed, index=[4], from_end=[False]), ([1, 2],))
+        # Unwrapped widget-style calls (plain scalars) still work.
+        self.assertEqual(n.execute(list=data, index=0, from_end=False), ('alpha',))
         # Errors: out of range (either direction), empty list, non-list input.
-        with self.assertRaises(ValueError): n.execute(list=data, index=4)
-        with self.assertRaises(ValueError): n.execute(list=data, index=4, from_end=True)
-        with self.assertRaises(ValueError): n.execute(list=[])
-        with self.assertRaises(TypeError): n.execute(list='not a list')
-        # Schema: index min 0, from_end default False, list socket forced to input.
+        with self.assertRaises(ValueError): n.execute(list=data, index=[4], from_end=[False])
+        with self.assertRaises(ValueError): n.execute(list=data, index=[4], from_end=[True])
+        with self.assertRaises(ValueError): n.execute(list=[], index=[0], from_end=[False])
+        # A lone scalar in the execution list is a one-element list, not an error.
+        self.assertEqual(n.execute(list=['not a list'], index=[0], from_end=[False]), ('not a list',))
+        # Schema: index min 0, from_end default False, list socket forced to input,
+        # and list mapping is enabled so ComfyUI delivers whole lists.
         req = n.INPUT_TYPES()['required']
         self.assertEqual(req['index'][1], {'default': 0, 'min': 0})
         self.assertEqual(req['from_end'][1], {'default': False})
         self.assertTrue(req['list'][1]['forceInput'])
+        self.assertTrue(m.MagikListExtract.INPUT_IS_LIST)
 
     def test_registration_and_dynamic_schema(self):
         self.assertEqual(set(m.NODE_CLASS_MAPPINGS), {'MagikBoolean', 'MagikCompare', 'MagikControlFlow', 'MagikMaths', 'MagikMathConstFunctions', 'MagikListExtract'})
