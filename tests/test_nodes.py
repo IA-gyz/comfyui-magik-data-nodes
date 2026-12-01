@@ -183,11 +183,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(n.execute(list=mixed, index=[4], from_end=[False]), ([1, 2],))
         # Unwrapped widget-style calls (plain scalars) still work.
         self.assertEqual(n.execute(list=data, index=0, from_end=False), ('alpha',))
-        # Errors: out of range (either direction), empty list, non-list input.
-        with self.assertRaises(ValueError): n.execute(list=data, index=[4], from_end=[False])
-        with self.assertRaises(ValueError): n.execute(list=data, index=[4], from_end=[True])
+        # Out-of-range indices return an empty value of the elements datatype.
+        self.assertEqual(n.execute(list=data, index=[4], from_end=[False]), ('',))
+        self.assertEqual(n.execute(list=data, index=[9], from_end=[True]), ('',))
+        self.assertEqual(n.execute(list=[7, 8], index=[5], from_end=[False]), (0,))
+        self.assertEqual(n.execute(list=[1.5, 2.5], index=[3], from_end=[True]), (0.0,))
+        self.assertEqual(n.execute(list=[[1], [2]], index=[9], from_end=[False]), ([],))
+        self.assertEqual(n.execute(list=[{'k': 1}], index=[2], from_end=[False]), ({},))
+        self.assertEqual(n.execute(list=[True, False], index=[5], from_end=[False]), (False,))
+        self.assertIsNone(n.execute(list=[object()], index=[2], from_end=[False])[0])
+        self.assertEqual(n.execute(list=[None, None], index=[2], from_end=[False]), (None,))  # all-None sample
+        self.assertEqual(n.execute(list=data, index=[0], from_end=[False]), ('alpha',))  # in-range unaffected
         with self.assertRaises(ValueError): n.execute(list=[], index=[0], from_end=[False])
-        # A lone scalar in the execution list is a one-element list, not an error.
         self.assertEqual(n.execute(list=['not a list'], index=[0], from_end=[False]), ('not a list',))
         # Schema: index min 0, from_end default False, list socket forced to input,
         # and list mapping is enabled so ComfyUI delivers whole lists.

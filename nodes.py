@@ -335,7 +335,7 @@ class MagikControlFlow(Base):
 
 
 class MagikListExtract(Base):
-    DESCRIPTION = 'Return a single element from a list of any datatype. Index is zero-based from the start, or from the end when From_End is enabled (0 = last element). Handles both ComfyUI list-mapped outputs and nodes returning a Python list as one value. The element output is a wildcard that adapts to the list elements datatype. Out-of-range indices raise an actionable error.'
+    DESCRIPTION = 'Return a single element from a list of any datatype. Index is zero-based from the start, or from the end when From_End is enabled (0 = last element). Handles both ComfyUI list-mapped outputs and nodes returning a Python list as one value. The element output is a wildcard that adapts to the list elements datatype. Out-of-range indices return an empty value of the elements datatype instead of an error.'
     RETURN_TYPES = (ANY,)
     RETURN_NAMES = ('element',)
     INPUT_IS_LIST = True
@@ -345,6 +345,26 @@ class MagikListExtract(Base):
         return {'required': {'list': (ANY, {'forceInput': True}),
                              'index': ('INT', {'default': 0, 'min': 0}),
                              'from_end': ('BOOLEAN', {'default': False})}}
+
+    @staticmethod
+    def _empty_like(sample):
+        """An empty/zero value of the sampled element's datatype."""
+        for cls, empty in ((bool, False), (int, 0), (float, 0.0), (str, ''),
+                           (dict, {}), (tuple, ()), (set, set()), (bytes, b'')):
+            if type(sample) is cls:
+                return empty
+        for check, empty in ((bool, False), (int, 0), (float, 0.0), (str, ''),
+                              (dict, {}), (tuple, ()), (set, set()), (bytes, b''),
+                              (bytearray, bytearray()), (BUILTIN_LIST, [])):
+            if isinstance(sample, check):
+                return empty
+        if hasattr(sample, 'shape'):
+            try:
+                import torch
+                return torch.zeros_like(sample)
+            except Exception:
+                return None
+        return None
 
     def execute(self, list, index, from_end, **kwargs):
         # With INPUT_IS_LIST every input arrives as an execution list.
@@ -362,8 +382,9 @@ class MagikListExtract(Base):
             raise ValueError('List is empty; nothing to extract.')
         pos = length - index - 1 if from_end else index
         if not 0 <= pos < length:
-            side = 'the end' if from_end else 'the start'
-            raise ValueError(f'Index {index} counted from {side} is out of range for a list of {length} element(s).')
+            # Out of range: return an empty value of the elements datatype.
+            sample = next((item for item in list if item is not None), None)
+            return (self._empty_like(sample),)
         return (list[pos],)
 
 

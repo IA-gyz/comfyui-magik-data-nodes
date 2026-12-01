@@ -1,4 +1,4 @@
-# Magik Data Nodes — 1.3.1
+# Magik Data Nodes — 1.3.2
 
 Eleven consolidated ComfyUI custom nodes, implemented independently with Python's
 standard library. No pip packages, original pack, network access or expression eval required.
@@ -132,15 +132,20 @@ zero-based index (minimum 0, default 0) and a From_End flag (default off).
 
 The list socket accepts any list (lists, tuples and mixed-datatype lists all
 work); the element output is a wildcard that matches the extracted element's
-datatype, so it connects to inputs of the same type. Out-of-range indices and
-empty lists raise actionable errors; a non-list input raises a TypeError.
+datatype, so it connects to inputs of the same type. An empty list raises an
+error; an out-of-range index does not: the node instead returns an empty value
+of the elements datatype (empty string for text lists, 0 for integers, 0.0 for
+floats, False for booleans, empty containers for containers, zero tensors for
+tensors, None when no empty value can be built). The datatype is sampled from
+the first non-None element; an all-None list yields None.
 
 The node follows ComfyUI list mapping (like Magik Length): list-mapped outputs
 from other nodes are indexed as whole lists, and a node returning a Python list
 as a single value is unwrapped first. One ambiguity is inherited from that
 convention: a single-element list-mapped output whose only item is itself a
 list is treated as a wrapped payload and indexed into that inner list.
-1.3.1 fixes the node outputting nothing with list-producing inputs.
+1.3.1 fixes the node outputting nothing with list-producing inputs; 1.3.2 makes
+out-of-range indices return an empty value instead of an error.
 
 ### Magik Type Convert
 
