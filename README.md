@@ -1,4 +1,4 @@
-# Magik Data Nodes — 1.3.2
+# Magik Data Nodes — 1.3.3
 
 Eleven consolidated ComfyUI custom nodes, implemented independently with Python's
 standard library. No pip packages, original pack, network access or expression eval required.
@@ -30,9 +30,12 @@ booleans. Generic mode uses Python truthiness (zero, empty containers, None and
 empty text are false; the text "False" is true). Tensor/array truth ambiguity
 raises an actionable error rather than silently reducing the input.
 
-Add/remove operand buttons provide up to 128 extra inputs. AND/OR and inverted
-variants combine all operands. XOR uses odd parity; XNOR uses even parity.
-NOT and VALUE use only A. Outputs: result, inverse, int (0/1) and string
+Add/remove operand buttons provide up to 128 extra item_N inputs; only the
+item_ prefix is recognized (1.3.3, matching the sockets the frontend creates).
+AND/OR and inverted variants combine all operands. XOR uses odd parity; XNOR uses even parity.
+NOT and VALUE use only A. Extra item inputs are lazy and are awaited before
+evaluation; 1.3.3 also recognises ComfyUI's unevaluated-input marker here
+(see Magik Control Flow). Outputs: result, inverse, int (0/1) and string
 (false/true). The int/string outputs replace Magik Basic Nodes' boolean emitter;
 this fully supersedes basic's Magik Logic as well.
 
@@ -42,10 +45,12 @@ Modes: Values, String, Length, Is null, In range. Relations `==`, `!=`, `<`,
 `<=`, `>`, `>=`, plus `contains`, `starts with` and `ends with` (String mode only,
 ported from Magik Basic Nodes).
 
-- Values uses Python structural equality/order; incompatible types raise errors.
-  When both sides are numeric and a tolerance greater than zero is set, numbers
-  within the tolerance count as equal: inclusive relations include them and
-  strict relations exclude them (replaces basic's Number mode).
+- Values converts numeric pairs — including numeric strings like '42' — and a
+  tolerance greater than zero makes numbers within it count as equal: inclusive
+  relations include them and strict relations exclude them (replaces basic's
+  Number mode). Non-numeric text compares structurally, so `5 == 'hello'` is
+  False instead of raising (1.3.3); incompatible ordering such as number <
+  text still raises a TypeError.
 - String uses text widgets, optionally overridden by connected A/B strings.
   Case-insensitive comparison uses Unicode casefolding.
 - Length compares `len(a)` against the length widget. A value with no length
@@ -60,8 +65,10 @@ Outputs: result, inverse, actual_length (-1 outside Length mode).
 
 - **if/else:** condition selects if_true or if_false.
 - **if/elif/else:** evaluates connected condition_0, condition_1, ... in order;
-  returns the first matching branch_N, otherwise default. The condition widget
-  is used only by if/else and gate/routing modes.
+  returns the first matching branch_N that is connected, otherwise default.
+  A matching condition whose branch_N socket is not connected is skipped and
+  evaluation continues down the chain (1.3.3: previously returned nothing).
+  The condition widget is used only by if/else and gate/routing modes.
 - **switch/case:** zero-based select chooses branch_N; out-of-range or an
   unconnected branch selects default. A connected branch returning None stays None.
 - **continue if not empty:** blocks an empty execution list or a falsy value;
@@ -77,9 +84,15 @@ Outputs: result, inverse, actual_length (-1 outside Length mode).
 - **is connected:** inspects the graph's value link without evaluating its source;
   a link returning None still counts as connected.
 
-input_count configures 2–128 numbered branch/condition pairs. The frontend
-preserves connected sockets when reducing the count. Unused sockets remain
-lazy. Branch selection requests only the selected branch and preceding conditions.
+input_count configures 2–128 numbered branch/condition pairs; only the
+condition_N/branch_N prefixes are recognized (1.3.3, matching the sockets the
+frontend creates). The frontend preserves connected sockets when reducing the
+count. Unused sockets remain lazy. Branch selection requests only the selected branch and preceding conditions.
+Lazy inputs are requested in their unevaluated state: 1.3.3 recognises
+ComfyUI's marker for inputs whose upstream has not run yet (a ``(None,)``
+tuple), so conditions are never treated as truthy before evaluation and the
+selected branch is always resolved first (previously routing executed
+immediately and produced None).
 
 Outputs: result / true, false, is_connected (the value socket's link state).
 The false output is blocked except in flow select. is connected also places its
@@ -94,8 +107,10 @@ add, subtract, multiply, divide, divide (zero safe), floor divide, modulus,
 power, round, plus average, negate, clamp and map range (ported from
 Magik Basic Nodes). Connected A/B override a_value/b_value. Numeric strings are
 accepted; booleans and nonfinite values are rejected. Round uses Python's
-round-to-even rule with the digits widget. Safe division uses zero_fallback
-only when B is zero. Ordinary divide raises on zero.
+round-to-even rule with the digits widget, validated server-side as an
+integer within -308..308 (1.3.3). Safe division uses zero_fallback
+only when B is zero. Ordinary divide raises on zero. Average computes
+(A + B) / 2 so large-integer averages keep exact sums (1.3.3).
 
 Clamp uses minimum/maximum and accepts reversed bounds. Map range maps A from
 minimum…maximum to output_minimum…output_maximum, supports descending ranges,
@@ -112,7 +127,10 @@ are limited to magnitude 10000 to prevent accidental enormous power operations.
 abs, acos, asin, atan, atan2, ceil, cos, degrees, e, exp, floor, log, log10,
 max, min, pi, radians, sin, sqrt and tan.
 
-Connected A/B override numeric widgets. atan2 uses A=y and B=x. log uses base.
+Connected A/B override numeric widgets and are lazy (awaited before
+evaluation; 1.3.3 recognises ComfyUI's unevaluated-input marker, see Magik
+Control Flow). atan2 uses A=y and B=x. log uses base, which must be positive
+and different from 1 (1.3.3: explicit error instead of a bare domain error).
 Unit selects degrees/radians for trig input and inverse trig output. degrees
 always converts radians to degrees; radians always converts degrees to radians.
 e and pi use full Python precision and request no connected operands.
@@ -151,7 +169,9 @@ out-of-range indices return an empty value instead of an error.
 
 Convert any scalar to String, Integer, Float or Boolean (Magik/Data/Convert).
 The converted socket is wildcard so it can connect to the selected target type:
-choose a target matching the receiving input.
+choose a target matching the receiving input. None converts to an empty string
+for String (1.3.3: previously the Python repr 'None'); Integer/Float reject it
+and Boolean raises an explicit conversion error.
 
 Integer rounding: Truncate (toward zero), Round (ties to even), Floor, Ceil.
 Exact integer strings preserve precision. String conversion accepts scalars and
@@ -189,6 +209,16 @@ summary including dtype/device (Magik/Data/Inspect). Reads tensor metadata
 only, without pixel conversion or GPU synchronization. Expects the standard
 ComfyUI IMAGE layout [batch, height, width, channels].
 
+### Magik Integer Loop
+
+Editable integer widget, clamped to Min/Max on every execution; reversed
+bounds are swapped. **Control after Generate** is handled by the frontend
+(web/integer_loop.js): between queued prompts the Output widget shows Fixed,
+Increment, Decrement or Randomize within the bounds; Loop wraps at the bounds
+instead of pinning. The queued prompt keeps the value it was serialized with.
+Works like a KSampler seed control for any integer input. Node ID is
+`IntegerLoop` (kept from the original pack so the frontend keeps matching).
+
 ## Validation
 
 Run from the pack folder:
@@ -202,18 +232,13 @@ Tests cover truth tables, generic/strict typing, comparison boundaries,
 tolerance and text relations, arithmetic and all 20 functions, the ported
 clamp/map-range operations, lazy branch requests, blockers, connection
 detection, list-level execution, dependency ordering, list extraction
-(both index directions, mixed datatypes and error cases), the four ported nodes,
-registration (11 nodes), and frontend socket creation/restoration. ComfyUI's
-blocker is stubbed for standalone tests; a live ComfyUI/browser integration test
-is still required on your installation.
-
-
-### Magik Integer Loop
-
-Editable integer widget, clamped to Min/Max on every execution; reversed
-bounds are swapped. **Control after Generate** is handled by the frontend
-(web/integer_loop.js): between queued prompts the Output widget shows Fixed,
-Increment, Decrement or Randomize within the bounds; Loop wraps at the bounds
-instead of pinning. The queued prompt keeps the value it was serialized with.
-Works like a KSampler seed control for any integer input. Node ID is
-`IntegerLoop` (kept from the original pack so the frontend keeps matching).
+(both index directions, mixed datatypes and error cases), the 1.3.3 regressions
+(Values structural fallback, exact average, elif fall-through, lazy
+``(None,)`` marker handling), the four ported nodes, registration (11 nodes),
+and frontend socket creation/restoration. ComfyUI's blocker is stubbed for
+standalone tests; live integration against a real ComfyUI is covered by the
+automated harness ``runtime_data_nodes_test.py`` (development workspace root),
+which boots an isolated dev ComfyUI with only this pack loaded and verifies
+registration, the 1.3.3 fixes and lazy routing end-to-end by observing values
+through MagikTypeConvert -> SaveText files. Manual browser spot-checks remain
+recommended on your installation.

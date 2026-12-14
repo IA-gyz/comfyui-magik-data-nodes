@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-magik-data-nodes"
-version = "1.3.2"
+version = "1.3.3"
 description = 'Magik Data Nodes'
 authors = [{name = "IA-gyz"}]
 license = {text = "MIT"}

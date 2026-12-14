@@ -61,6 +61,88 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError): n.execute('Length', a=[1], relation=op)
             with self.assertRaises(ValueError): n.execute('Is null', a=None, relation=op)
 
+    def test_values_structural_fallback(self):
+        n = m.MagikCompare()
+        # Non-numeric text compares structurally instead of crashing in float().
+        self.assertFalse(n.execute('Values', a=5, b='hello')[0])
+        self.assertTrue(n.execute('Values', a=5, b='hello', relation='!=')[0])
+        self.assertFalse(n.execute('Values', a='x', b='y')[0])
+        # Numeric strings still convert, with and without tolerance.
+        self.assertTrue(n.execute('Values', a=5, b='5')[0])
+        self.assertTrue(n.execute('Values', a='1.5', b=1.5, relation='==', tolerance=0.01)[0])
+        # Non-finite numbers keep the explicit finiteness error.
+        with self.assertRaises(ValueError): n.execute('Values', a=float('nan'), b=1)
+        # Ordering between a number and non-numeric text raises TypeError.
+        with self.assertRaises(TypeError): n.execute('Values', a=5, b='hello', relation='<')
+
+    def test_average_precision(self):
+        n = m.MagikMaths()
+        self.assertEqual(n.execute('average', a=2**53 + 1, b=1)[0], 2**52 + 1)
+        self.assertEqual(n.execute('average', a=904097163249159340, b=553131441531828442)[0],
+                         (904097163249159340 + 553131441531828442) / 2)
+        self.assertEqual(n.execute('average', a=7, b=2)[0], 4.5)
+
+    def test_flow_elif_unconnected_branch_falls_through(self):
+        n = m.MagikControlFlow()
+        prompt = {'8': {'inputs': {'condition_0': ['1',0], 'condition_1': ['2',0], 'branch_1': ['3',0]}}}
+        # condition_0 matches but branch_0 is unconnected: fall through to branch_1.
+        self.assertEqual(self.flow('if/elif/else', prompt=prompt, unique_id='8',
+                                   condition_0=True, condition_1=True, branch_1='value1')[0], 'value1')
+        self.assertEqual(n.needed('if/elif/else', input_count=2, links=prompt['8']['inputs'],
+                                  condition_0=True, condition_1=True), ['branch_1'])
+        # Lazy status requests the next connected condition, skipping the dead branch.
+        self.assertEqual(n.check_lazy_status('if/elif/else', prompt=prompt, unique_id='8',
+                                             condition_0=True), ['condition_1'])
+        # Nothing matches: default.
+        prompt2 = {'8': {'inputs': {'condition_0': ['1',0], 'default': ['4',0]}}}
+        self.assertEqual(self.flow('if/elif/else', prompt=prompt2, unique_id='8',
+                                   condition_0=False, default='dflt')[0], 'dflt')
+
+    def test_lazy_marker_none_tuple(self):
+        # The executor delivers unevaluated lazy inputs as the (None,) marker
+        # (execution.py mark_missing), not bare None; is_missing() must
+        # recognise both forms while treating a resolved [None] as a value.
+        self.assertTrue(m.is_missing(None))
+        self.assertTrue(m.is_missing((None,)))
+        self.assertFalse(m.is_missing([None]))
+        self.assertFalse(m.is_missing(True))
+        self.assertFalse(m.is_missing(0))
+        self.assertFalse(m.is_missing(''))
+        self.assertFalse(m.is_missing((None, None)))
+
+        n = m.MagikControlFlow()
+        prompt = {'8': {'inputs': {'if_true': ['1', 0], 'if_false': ['2', 0],
+                                   'condition_0': ['4', 0], 'condition_1': ['5', 0],
+                                   'branch_1': ['6', 0]}}}
+        # Marker-carrying inputs must be requested instead of executing on.
+        self.assertEqual(n.check_lazy_status('if/else', condition=True, prompt=prompt,
+                                             unique_id='8', if_true=(None,), if_false=(None,)),
+                         ['if_true'])
+        self.assertEqual(n.check_lazy_status('if/elif/else', prompt=prompt, unique_id='8',
+                                             condition_0=(None,)), ['condition_0'])
+        self.assertEqual(n.check_lazy_status('if/elif/else', prompt=prompt, unique_id='8',
+                                             condition_0=True, condition_1=(None,)),
+                         ['condition_1'])
+        self.assertEqual(n.check_lazy_status('if/elif/else', prompt=prompt, unique_id='8',
+                                             condition_0=True, condition_1=True,
+                                             branch_1=(None,)), ['branch_1'])
+        # A marker condition is not truthy: needed() requests it instead of routing.
+        self.assertEqual(n.needed('if/elif/else', input_count=2, links=prompt['8']['inputs'],
+                                  condition_0=(None,), condition_1=True), ['condition_0'])
+        # force execution order: a dependency marker counts as missing.
+        prompt2 = {'8': {'inputs': {'value': ['1', 0], 'dependency': ['2', 0]}}}
+        self.assertEqual(n.check_lazy_status('force execution order', prompt=prompt2,
+                                             unique_id='8', value=(None,), dependency=(None,)),
+                         ['dependency'])
+
+        f = m.MagikMathConstFunctions()
+        self.assertEqual(f.check_lazy_status('sqrt', a=(None,), b=(None,)), ['a'])
+        self.assertEqual(f.check_lazy_status('pi', a=(None,), b=(None,)), [])
+
+        b = m.MagikBoolean()
+        self.assertEqual(b.check_lazy_status('AND', item_1=(None,), item_2=(None,)),
+                         ['item_1', 'item_2'])
+
     def test_maths(self):
         n = m.MagikMaths()
         for op, expected in [('add', 9), ('subtract', 5), ('multiply', 14), ('divide', 3.5), ('floor divide', 3), ('modulus', 1), ('power', 49)]:
@@ -71,6 +153,8 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError): n.execute('power', a=-1,b=0.5)
         self.assertEqual(n.execute('round', a=1.125, digits=2)[0], 1.12)
         self.assertEqual(n.execute('add', a='123', b='2')[0],125)
+        for bad in (2.5, 400, -400, True):
+            with self.assertRaises(ValueError): n.execute('round', a=1.5, digits=bad)
 
     def test_maths_ported_from_basic(self):
         n = m.MagikMaths()
@@ -92,6 +176,8 @@ class Tests(unittest.TestCase):
         for op,(a, expected) in values.items(): self.assertAlmostEqual(n.execute(op,a_value=a)[0],expected)
         for op,a in [('sqrt',-1), ('acos',2), ('log',0), ('tan',90)]:
             with self.assertRaises(ValueError): n.execute(op,a_value=a)
+        for bad_base in (0, -2, 1):
+            with self.assertRaises(ValueError): n.execute('log', a_value=10, base=bad_base)
         self.assertEqual(n.check_lazy_status('pi', a=None, b=None), [])
         self.assertEqual(n.check_lazy_status('sqrt', a=None, b=None), ['a'])
         self.assertEqual(n.execute('pi', a=object())[0], math.pi)
@@ -135,6 +221,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(c.execute(5, 'String', padding=3), ('005',))
         self.assertEqual(c.execute(True, 'String'), ('true',))
         self.assertEqual(c.execute(-7, 'String', padding=3), ('-07',))
+        self.assertEqual(c.execute(None, 'String'), ('',))
         self.assertEqual(c.execute('42', 'Integer'), (42,))
         self.assertEqual(c.execute(1.9, 'Integer', integer_rounding='Floor'), (1,))
         self.assertEqual(c.execute(1.2, 'Integer', integer_rounding='Round'), (1,))
@@ -216,6 +303,13 @@ class Tests(unittest.TestCase):
         self.assertIn('branch_127', schema)
         self.assertTrue(schema['branch_127'][1]['lazy'])
         self.assertNotIn('arbitrary', schema)
+        # Prefix tightening: each node accepts only its own numbered sockets.
+        self.assertNotIn('item_0', schema)
+        bool_schema = m.MagikBoolean.INPUT_TYPES()['optional']
+        self.assertIn('item_0', bool_schema)
+        self.assertTrue(bool_schema['item_5'][1]['lazy'])
+        self.assertNotIn('condition_0', bool_schema)
+        self.assertNotIn('branch_3', bool_schema)
         self.assertIn('contains', m.MagikCompare.INPUT_TYPES()['required']['relation'][0])
 
 if __name__ == '__main__': unittest.main()

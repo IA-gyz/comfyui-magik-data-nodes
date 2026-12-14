@@ -17,6 +17,10 @@ BUILTIN_LIST = list
 RELATIONS = {'==': operator.eq, '!=': operator.ne, '<': operator.lt,
              '<=': operator.le, '>': operator.gt, '>=': operator.ge}
 TEXT_RELATIONS = ('contains', 'starts with', 'ends with')
+# math.cos never reaches exactly 0 for representable angles near pi/2, so
+# tangent needs an epsilon guard; 1e-10 catches angles within ~1e-10 radians
+# of a pole, where |tan| already exceeds 1e10.
+_TAN_COS_EPSILON = 1e-10
 
 
 def numeric_compare(a, b, relation, tolerance):
@@ -52,6 +56,38 @@ def number(value):
     return value
 
 
+def _is_numeric(value):
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, Real):
+        return True
+    if isinstance(value, str):
+        try:
+            number(value)
+            return True
+        except (ValueError, TypeError):
+            return False
+    return False
+
+
+def numeric_pair(a, b):
+    """True when both sides are numbers (Real or numeric string, never bool).
+    Non-numeric text stays structural, so 5 == 'hello' is False, not an error."""
+    return _is_numeric(a) and _is_numeric(b)
+
+
+def is_missing(value):
+    """True for an unevaluated lazy input.
+
+    The ComfyUI executor delivers linked inputs whose upstream has not run
+    yet as the ``(None,)`` marker (execution.py mark_missing), not bare None;
+    bare None is accepted for compatibility. A resolved ``[None]`` list is a
+    real value, not a marker. A lazy input that legitimately evaluates to
+    bare None is indistinguishable from the marker and costs one extra lazy
+    round-trip before the executor stops re-requesting it."""
+    return value is None or (isinstance(value, tuple) and len(value) == 1 and value[0] is None)
+
+
 def numeric_outputs(value):
     if isinstance(value, complex):
         raise ValueError('Complex results are not supported.')
@@ -60,9 +96,19 @@ def numeric_outputs(value):
 
 
 class DynamicInputs(dict):
-    """Recognize only the numbered sockets supported by the frontend."""
+    """Recognize only the numbered sockets supported by the frontend.
+
+    `prefixes` restricts the numbered sockets this node's schema recognizes;
+    the frontend only creates per-node prefixes, so a cross-prefix key (e.g.
+    condition_0 on Magik Boolean) is not part of the contract. ComfyUI ignores
+    undeclared prompt inputs either way; the schema keeps the contract honest.
+    """
+    def __init__(self, prefixes, items):
+        super().__init__(items)
+        self._pattern = re.compile(r'(?:' + '|'.join(prefixes) + r')_\d+')
+
     def __contains__(self, key):
-        return super().__contains__(key) or re.fullmatch(r'(item|condition|branch)_\d+', key) is not None
+        return super().__contains__(key) or self._pattern.fullmatch(key) is not None
 
     def __getitem__(self, key):
         if super().__contains__(key):
@@ -87,7 +133,7 @@ class MagikBoolean(Base):
         return {'required': {'operation': (['AND', 'NAND', 'OR', 'NOR', 'NOT', 'XOR', 'XNOR', 'VALUE'],),
                              'generic': ('BOOLEAN', {'default': False}),
                              'a': ('BOOLEAN', {'default': False}), 'b': ('BOOLEAN', {'default': False})},
-                'optional': DynamicInputs({'a_input': (ANY,), 'b_input': (ANY,)}),
+                'optional': DynamicInputs(('item',), {'a_input': (ANY,), 'b_input': (ANY,)}),
                 'hidden': {'unique_id': 'UNIQUE_ID', 'prompt': 'PROMPT'}}
 
     def execute(self, operation, generic=False, a=False, b=False, unique_id=None, prompt=None, **kwargs):
@@ -110,11 +156,11 @@ class MagikBoolean(Base):
         return result, not result, int(result), 'true' if result else 'false'
 
     def check_lazy_status(self, operation, **kwargs):
-        return [k for k, v in kwargs.items() if k.startswith('item_') and v is None] if operation not in ('NOT', 'VALUE') else []
+        return [k for k, v in kwargs.items() if k.startswith('item_') and is_missing(v)] if operation not in ('NOT', 'VALUE') else []
 
 
 class MagikCompare(Base):
-    DESCRIPTION = 'Compare values, strings, container length or numeric range. Range boundaries are individually inclusive/exclusive. Length without len() returns False and -1. Values mode with a numeric pair and a tolerance counts numbers within tolerance as equal; String mode adds contains/starts with/ends with (from Magik Basic Nodes).'
+    DESCRIPTION = 'Compare values, strings, container length or numeric range. Range boundaries are individually inclusive/exclusive. Length without len() returns False and -1. Values mode converts numeric pairs (numeric strings included) and applies the tolerance when set; non-numeric text compares structurally. String mode adds contains/starts with/ends with (from Magik Basic Nodes).'
     RETURN_TYPES = ('BOOLEAN', 'BOOLEAN', 'INT')
     RETURN_NAMES = ('result', 'inverse', 'actual_length')
 
@@ -159,9 +205,7 @@ class MagikCompare(Base):
             else: result = RELATIONS[relation](left, right)
         elif mode == 'Values':
             if relation in TEXT_RELATIONS: raise ValueError(f'{relation} is only available in String mode.')
-            numbers = a is not None and b is not None and all(
-                isinstance(v, (Real, str)) and not isinstance(v, bool) for v in (a, b))
-            result = numeric_compare(a, b, relation, tolerance) if numbers else RELATIONS[relation](a, b)
+            result = numeric_compare(a, b, relation, tolerance) if numeric_pair(a, b) else RELATIONS[relation](a, b)
         else: raise ValueError(f'Unknown comparison mode: {mode}')
         result = truth(result)
         return result, not result, actual
@@ -188,13 +232,19 @@ class MagikMaths(Base):
                 minimum=0.0, maximum=1.0, output_minimum=0.0, output_maximum=100.0,
                 clamp_mapping=True, **kwargs):
         a = number(kwargs.get('a', a_value))
-        if operation == 'round': return numeric_outputs(round(a, digits))
+        if operation == 'round':
+            # The widget bounds mirror float repr limits, but the API can
+            # bypass them; bool is an int subclass and is rejected as elsewhere.
+            if isinstance(digits, bool) or not isinstance(digits, int) or not -308 <= digits <= 308:
+                raise ValueError('Digits must be an integer between -308 and 308.')
+            return numeric_outputs(round(a, digits))
         if operation == 'negate': return numeric_outputs(-a)
         if operation not in ('average', 'clamp', 'map range'):
             b = number(kwargs.get('b', b_value))
         if operation == 'average':
             b = number(kwargs.get('b', b_value))
-            result = a / 2 + b / 2
+            # (a + b) keeps exact integer sums; a/2 + b/2 rounds each half first.
+            result = (a + b) / 2
         elif operation == 'clamp':
             low, high = sorted((number(minimum), number(maximum)))
             result = max(low, min(high, a))
@@ -230,7 +280,7 @@ class MagikMathConstFunctions(Base):
     def check_lazy_status(self, operation, **kwargs):
         keys = [] if operation in ('e', 'pi') else ['a']
         if operation in ('atan2', 'max', 'min'): keys.append('b')
-        return [k for k in keys if k in kwargs and kwargs[k] is None]
+        return [k for k in keys if k in kwargs and is_missing(kwargs[k])]
 
     def execute(self, operation, a_value=0.0, b_value=1.0, unit='degrees', base=math.e, **kwargs):
         if operation in ('e', 'pi'): return numeric_outputs(getattr(math, operation))
@@ -240,9 +290,13 @@ class MagikMathConstFunctions(Base):
             result = math.atan2(a, b) if operation == 'atan2' else (max(a, b) if operation == 'max' else min(a, b))
         elif operation in ('sin', 'cos', 'tan'):
             angle = math.radians(a) if unit == 'degrees' else a
-            if operation == 'tan' and abs(math.cos(angle)) < 1e-10: raise ValueError('Tangent is undefined at this angle.')
+            if operation == 'tan' and abs(math.cos(angle)) < _TAN_COS_EPSILON: raise ValueError('Tangent is undefined at this angle.')
             result = getattr(math, operation)(angle)
-        elif operation == 'log': result = math.log(a, number(base))
+        elif operation == 'log':
+            log_base = number(base)
+            if log_base <= 0 or log_base == 1:
+                raise ValueError('Log base must be positive and different from 1.')
+            result = math.log(a, log_base)
         elif operation == 'abs': result = abs(a)
         elif operation in self.OPS: result = getattr(math, operation)(a)
         else: raise ValueError(f'Unknown function: {operation}')
@@ -265,9 +319,9 @@ class MagikControlFlow(Base):
                              'select': ('INT', {'default': 0}),
                              'input_count': ('INT', {'default': 2, 'min': 2, 'max': 128}),
                              'message': ('STRING', {'default': ''})},
-                'optional': DynamicInputs({'value': (ANY, {'lazy': True}), 'if_true': (ANY, {'lazy': True}),
-                                          'if_false': (ANY, {'lazy': True}), 'default': (ANY, {'lazy': True}),
-                                          'dependency': (ANY, {'lazy': True})}),
+                'optional': DynamicInputs(('condition', 'branch'), {'value': (ANY, {'lazy': True}),
+                                          'if_true': (ANY, {'lazy': True}), 'if_false': (ANY, {'lazy': True}),
+                                          'default': (ANY, {'lazy': True}), 'dependency': (ANY, {'lazy': True})}),
                 'hidden': {'prompt': 'PROMPT', 'unique_id': 'UNIQUE_ID'}}
 
     @classmethod
@@ -290,11 +344,14 @@ class MagikControlFlow(Base):
             for i in range(input_count):
                 key = f'condition_{i}'
                 if key not in links: continue
-                if kwargs.get(key) is None: return [key]
-                if truth(kwargs[key]): return [f'branch_{i}']
+                if is_missing(kwargs.get(key)): return [key]
+                if truth(kwargs[key]):
+                    branch = f'branch_{i}'
+                    # A matching but unconnected branch falls through to the next condition.
+                    if branch in links: return [branch]
             return ['default']
         if operation == 'continue flow' and not condition: return []
-        if operation == 'force execution order' and 'dependency' in links and kwargs.get('dependency') is None:
+        if operation == 'force execution order' and 'dependency' in links and is_missing(kwargs.get('dependency')):
             return ['dependency']
         return ['value']
 
@@ -309,7 +366,7 @@ class MagikControlFlow(Base):
     def check_lazy_status(self, operation, prompt=None, unique_id=None, **kwargs):
         operation, prompt, unique_id, kwargs, _ = self._runtime_args(operation, prompt, unique_id, kwargs)
         links = self._links(prompt, unique_id)
-        return [k for k in self.needed(operation, links=links, **kwargs) if k in links and kwargs.get(k) is None]
+        return [k for k in self.needed(operation, links=links, **kwargs) if k in links and is_missing(kwargs.get(k))]
 
     def execute(self, operation, condition=True, select=0, input_count=2, message='', prompt=None, unique_id=None, **kwargs):
         kwargs.update(condition=condition, select=select, input_count=input_count, message=message)
