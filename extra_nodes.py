@@ -25,7 +25,12 @@ class MagikTypeConvert(Base):
         if target == 'String':
             if not isinstance(value, (str, int, float, bool, type(None))):
                 raise TypeError('String conversion accepts scalar values only.')
-            result = ('true' if value else 'false') if isinstance(value, bool) else str(value)
+            if value is None:
+                # None means "no value"; the Python repr 'None' would leak
+                # into text outputs, so convert it to empty text.
+                result = ''
+            else:
+                result = ('true' if value else 'false') if isinstance(value, bool) else str(value)
             if isinstance(value, int) and not isinstance(value, bool):
                 result = result.zfill(padding)
         elif target == 'Integer':
